@@ -1,0 +1,4 @@
+BATCH cap of 500 sessions per run (620 seeded)
+run,scanned,advanced
+1,500,500
+2,120,120

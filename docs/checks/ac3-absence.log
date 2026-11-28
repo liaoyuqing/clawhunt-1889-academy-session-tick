@@ -1,0 +1,8 @@
+AC3 absence window
+instant_offset,member,status
+1h,member-present,enrolled
+1h,member-quiet,enrolled
+1h,marked_absent_total,0
+2h,member-present,enrolled
+2h,member-quiet,absent
+2h,marked_absent_total,1

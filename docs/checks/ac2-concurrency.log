@@ -1,0 +1,6 @@
+AC2 two instances, one session
+instance,lock,advanced,status
+B(blocked-by-lock),False,0,scheduled
+A(first),True,1,signup_open
+A-retry,True,0,signup_open
+ledger_rows,1

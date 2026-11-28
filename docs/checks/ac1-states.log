@@ -1,0 +1,7 @@
+AC1 four frozen instants (fictional session, UTC)
+instant,status,advanced
+2026-06-01T08:59:00+00:00,scheduled,0
+2026-06-01T09:00:00+00:00,signup_open,1
+2026-06-01T10:00:00+00:00,signup_closed,1
+2026-06-01T11:00:00+00:00,in_progress,1
+2026-06-01T12:00:00+00:00,finished,1
