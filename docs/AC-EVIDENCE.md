@@ -23,6 +23,7 @@
 | 3 软删 | `test_soft_deleted_session_is_skipped` / `test_soft_deleted_enrollment_is_skipped` | 软删的课期与报名都不参与 | 同上 | 仅未删的那条变 absent |
 | 3 宽限 | `test_runs_inside_the_grace_window_do_not_block_the_later_sweep` | 60–119 分钟连跑 12 轮不改任何东西，120 分钟那一轮标 1 条 | 同上 | 0…0,1 |
 | 3 隔离 | `test_absence_does_not_touch_session_status` | 缺席扫描不产生课期迁移、不写台账 | 同上 | 台账 0 行 |
+| 3 原子 | `test_ac3_absence_atomic.py`（4 个用例） | 翻转以 `status = enrolled` 为条件；已改走的行不覆盖、不计数；旧快照重放全部 0 行；有签到的报名不被触碰 | `docs/checks/ac3-atomic.log` | first 2 → replay 0 → final 全 absent |
 | 分批 | `test_batching_and_logging.py::test_one_run_never_processes_more_than_500_sessions` | 单次最多 500，剩余下次继续 | `docs/checks/batch-cap.log` | 620 → 500 + 120 |
 | 分批 附 | `test_batch_size_cannot_exceed_500` | 501 抛 ValueError | 同上 | 通过 |
 | 日志 | `test_each_run_logs_per_status_counts` / `test_busy_lock_logs_and_does_nothing` | 每次输出各状态计数与原因分布；拿不到锁也留痕 | `docs/checks/pytest.log` | 断言通过 |
@@ -32,7 +33,7 @@
 
 ```bash
 pip install -r requirements-test.txt
-pytest tests -v                       # 45 passed
+pytest tests -v                       # 49 passed
 python scripts/evidence.py            # 重新生成 docs/checks 下四份日志
 ```
 
@@ -40,9 +41,9 @@ python scripts/evidence.py            # 重新生成 docs/checks 下四份日志
 
 | 项 | 值 |
 | --- | --- |
-| 测试文件 | 7 |
-| 用例 | 45 |
-| 结果 | `45 passed in 6.71s`（退出码 0） |
+| 测试文件 | 8 |
+| 用例 | 49 |
+| 结果 | `49 passed in 7.50s`（退出码 0） |
 | 干净副本复跑 | `docs/checks/pytest-clean.log`（全量套件改动前），改动后本地全量见 `docs/checks/pytest.log` |
 
 全部为虚构数据；仓库内无客户名称、无密钥、无境外第三方 SDK。

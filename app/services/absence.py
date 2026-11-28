@@ -120,15 +120,28 @@ def mark_absent_for_session(
     if not targets:
         return []
 
-    ids = [row.id for row in targets]
-    db.execute(
-        update(AcademyEnrollment)
-        .where(AcademyEnrollment.id.in_(ids))
-        .values(
-            status=AcademyEnrollmentStatus.ABSENT,
-            absence_marked_at=now,
-            updated_at=now,
+    flipped: list[tuple[str, str]] = []
+    for row in targets:
+        # Compare-and-set rather than a blind write: the WHERE clause repeats
+        # the `status = enrolled` predicate, so a concurrent sweeper (or any
+        # other actor that already flipped this row) makes this statement touch
+        # zero rows.  `rowcount == 1` therefore means "this call is the one
+        # that performed the transition"; anything else is a lost race and the
+        # row is left exactly as the winner wrote it.
+        result = db.execute(
+            update(AcademyEnrollment)
+            .where(
+                AcademyEnrollment.id == row.id,
+                AcademyEnrollment.status == AcademyEnrollmentStatus.ENROLLED,
+                AcademyEnrollment.deleted_at.is_(None),
+            )
+            .values(
+                status=AcademyEnrollmentStatus.ABSENT,
+                absence_marked_at=now,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session="fetch")
         )
-        .execution_options(synchronize_session="fetch")
-    )
-    return [(row.id, row.member_ref) for row in targets]
+        if result.rowcount == 1:
+            flipped.append((row.id, row.member_ref))
+    return flipped

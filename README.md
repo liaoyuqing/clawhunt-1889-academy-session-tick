@@ -26,7 +26,7 @@ app/
 alembic/versions/0001_academy_tables.py   建表迁移
 scripts/run_tick.py               手工跑一次 / 常驻循环
 scripts/evidence.py               重新生成 docs/checks 下的三份证据日志
-tests/                            45 个用例（freezegun 冻结时钟、并发、缺席窗口与宽限期、终态、分批、状态机、反向对照）
+tests/                            49 个用例（freezegun 冻结时钟、并发、缺席窗口与宽限期、终态、原子翻转、分批、状态机、反向对照）
 docs/checks/                      pytest.log 与四条 AC 的机器可读证据
 ```
 
@@ -61,12 +61,12 @@ pip install -r requirements-test.txt
 pytest tests -v
 ```
 
-预期输出（本机实测，45 个用例，约 7 秒）：
+预期输出（本机实测，49 个用例，约 8 秒）：
 
 ```
 tests/test_ac1_state_progression.py::test_freezegun_four_instants_walk_the_four_states PASSED
 ...
-============================= 45 passed in 6.71s ==============================
+============================= 49 passed in 7.50s ==============================
 ```
 
 完整原始输出见 `docs/checks/pytest.log`；从仓库默认分支重新下载的干净副本上另跑一遍的结果见 `docs/checks/pytest-clean.log`。
@@ -215,8 +215,8 @@ pytest tests/test_state_machine_rules.py -v
 
 | 项 | 实测值 | 来源 |
 | --- | --- | --- |
-| 测试文件数 | 7 | `ls tests/test_*.py` |
-| 用例数 | 45 | `docs/checks/pytest.log` 末行 `45 passed in 6.71s` |
+| 测试文件数 | 8 | `ls tests/test_*.py` |
+| 用例数 | 49 | `docs/checks/pytest.log` 末行 `49 passed in 7.50s` |
 | pytest 退出码 | 0 | 同上 |
 | AC1 四状态推进 | 4 条迁移，1 次/tick | `docs/checks/ac1-states.log` |
 | AC2 并发推进次数 | 1（另一次 lock=False） | `docs/checks/ac2-concurrency.log` |
@@ -227,6 +227,8 @@ pytest tests/test_state_machine_rules.py -v
 ## 5.1 两个容易误读的点（附实测）
 
 **① 「宽限期内跑过的 tick 会不会挡住 2 小时后的那一轮？」** 不会。缺席标记不写迁移台账；台账 `academy_session_transition` 只记录课期状态边，且有 `UNIQUE(session_id, from_status, to_status)`。缺席扫描的准入条件是 `status = finished` 且 `end_at <= now - 2h`，60–119 分钟之间的任何一轮既不满足条件也不会留下记录。`docs/checks/ac3-grace-window.log` 是逐分钟的实测：60 到 119 分钟每轮标记 0 条、静默课期的报名始终 enrolled、台账 0 行；到 120 分钟那一轮标记 1 条。对应的测试是 `tests/test_ac3_terminal_and_grace.py::test_runs_inside_the_grace_window_do_not_block_the_later_sweep`。
+
+**③ 「翻转和读是原子的吗？」** 是。`mark_absent_for_session` 对每一行发 `UPDATE ... WHERE id = :id AND status = 'enrolled' AND deleted_at IS NULL`，只有 `rowcount == 1` 才算本次翻转并计入返回值；行若已被别人改走，这条语句命中零行，既不覆盖也不计数。`tests/test_ac3_absence_atomic.py` 4 个用例断言：已离开 enrolled 的行不被覆盖、只有真正落地的行才被计数、拿到旧快照的第二个实例重放时全部 `rowcount = 0`、有签到的报名不被触碰。实测见 `docs/checks/ac3-atomic.log`（first_sweeper 认领 2 条 → 旧快照重放认领 0 条 → 终态两行都是 absent）。
 
 **② 「已取消的课期会不会被改报名？」** 不会。扫描只选 `status = finished`，`cancelled` 是终态，直接不进候选集；同理 `deleted_at` 非空的课期与报名都被过滤掉。`docs/checks/ac3-grace-window.log` 的 `cancelled_status` 列在 60–125 分钟全程为 enrolled，对应测试 `test_cancelled_session_is_never_swept`、`test_soft_deleted_session_is_skipped`、`test_soft_deleted_enrollment_is_skipped`。
 

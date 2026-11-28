@@ -425,6 +425,101 @@ def ac3_grace() -> list[str]:
     return lines
 
 
+def _final_statuses(factory):
+    db = factory()
+    try:
+        return [
+            row.status.value
+            for row in db.scalars(
+                select(AcademyEnrollment).order_by(AcademyEnrollment.member_ref)
+            ).all()
+        ]
+    finally:
+        db.close()
+
+
+def ac3_atomic() -> list[str]:
+    """The absent flip is a compare-and-set, not a blind write."""
+
+    end = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    times = (
+        end - timedelta(hours=3),
+        end - timedelta(hours=2),
+        end - timedelta(hours=1),
+        end,
+    )
+    lines = [
+        "AC3 absent flip is a compare-and-set (fictional roster)",
+        "step,claimed_flips,member_a,member_b",
+    ]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        factory = _factory(Path(tmp) / "ac3c.db")
+        db = factory()
+        session = _seed_session(db, status=AcademySessionStatus.FINISHED, times=times)
+        for ref in ("member-a", "member-b"):
+            db.add(
+                AcademyEnrollment(
+                    id="enrollment-" + ref,
+                    org_id=ORG,
+                    site_id=SITE,
+                    session_id=session.id,
+                    member_ref=ref,
+                    status=AcademyEnrollmentStatus.ENROLLED,
+                    created_by="evidence",
+                )
+            )
+        db.commit()
+        db.close()
+
+        from app.services.absence import mark_absent_for_session, pending_absent_enrollments
+
+        runner = factory()
+        stale = pending_absent_enrollments(runner, session_id=session.id)
+        runner.close()
+
+        winner = factory()
+        first = mark_absent_for_session(
+            winner, session_id=session.id, now=end + timedelta(hours=2)
+        )
+        winner.commit()
+        winner.close()
+        lines.append("first_sweeper,%d,%s,%s" % (len(first), *_final_statuses(factory)))
+
+        # Replay the earlier snapshot: every UPDATE is gated on status=enrolled.
+        loser = factory()
+        claimed = 0
+        for row in stale:
+            from sqlalchemy import update as _update
+
+            result = loser.execute(
+                _update(AcademyEnrollment)
+                .where(
+                    AcademyEnrollment.id == row.id,
+                    AcademyEnrollment.status == AcademyEnrollmentStatus.ENROLLED,
+                )
+                .values(
+                    status=AcademyEnrollmentStatus.ABSENT,
+                    absence_marked_at=end + timedelta(hours=2),
+                )
+            )
+            claimed += result.rowcount
+        loser.rollback()
+        loser.close()
+        lines.append("second_sweeper_replay,%d,%s,%s" % (claimed, *_final_statuses(factory)))
+
+        check = factory()
+        statuses = [
+            row.status.value
+            for row in check.scalars(select(AcademyEnrollment).order_by(
+                AcademyEnrollment.member_ref
+            )).all()
+        ]
+        check.close()
+        lines.append("final_state,0,%s,%s" % (statuses[0], statuses[1]))
+        _close_engines()
+    return lines
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, builder in [
@@ -432,6 +527,7 @@ def main() -> int:
         ("ac2-concurrency.log", ac2),
         ("ac3-absence.log", ac3),
         ("ac3-grace-window.log", ac3_grace),
+        ("ac3-atomic.log", ac3_atomic),
         ("batch-cap.log", batch),
     ]:
         lines = builder()

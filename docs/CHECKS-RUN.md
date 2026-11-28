@@ -12,7 +12,7 @@ pip install -r requirements-test.txt
 pytest tests -v
 ```
 
-实测末行：`45 passed in 6.71s`，退出码 0（原始输出 `docs/checks/pytest.log`）。
+实测末行：`49 passed in 7.50s`，退出码 0（原始输出 `docs/checks/pytest.log`）。
 
 生产连接串只从环境变量读取：`ACADEMY_DATABASE_URL`、`ACADEMY_REDIS_URL`；本地单进程可用 `--lock memory` 绕过 Redis。
 
@@ -55,8 +55,8 @@ pytest tests -v
 | 项 | 实测值 |
 | --- | --- |
 | 测试文件 | 6 个 |
-| 用例 | 45 个 |
-| pytest 结果 | 45 passed in 6.71s（退出码 0） |
+| 用例 | 49 个 |
+| pytest 结果 | 49 passed in 7.50s（退出码 0） |
 | AC1 迁移行数 | 4 行，顺序 scheduled → signup_open → signup_closed → in_progress → finished |
 | AC2 并发推进 | 1 次；被锁实例 0 次 |
 | AC3 缺席 | 1h 0 条；2h 1 条 |
