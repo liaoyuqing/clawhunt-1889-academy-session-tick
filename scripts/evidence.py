@@ -70,9 +70,10 @@ def _close_engines() -> None:
         _ENGINES.pop().dispose()
 
 
-def _seed_session(db, *, status=AcademySessionStatus.SCHEDULED, times):
+def _seed_session(db, *, status=AcademySessionStatus.SCHEDULED, times, tag=""):
+    suffix = "-" + tag if tag else ""
     course = AcademyCourse(
-        id="course-evidence",
+        id="course-evidence" + suffix,
         org_id=ORG,
         site_id=SITE,
         title="Fictional evidence course",
@@ -82,11 +83,11 @@ def _seed_session(db, *, status=AcademySessionStatus.SCHEDULED, times):
     db.add(course)
     db.flush()
     session = AcademySession(
-        id="session-evidence",
+        id="session-evidence" + suffix,
         org_id=ORG,
         site_id=SITE,
         course_id=course.id,
-        title="Fictional evidence session",
+        title="Fictional evidence session" + (" (" + tag + ")" if tag else ""),
         status=status,
         signup_open_at=times[0],
         signup_close_at=times[1],
@@ -347,12 +348,90 @@ def batch() -> list[str]:
     return lines
 
 
+def ac3_grace() -> list[str]:
+    """Inside the window nothing moves; a cancelled session is never swept."""
+
+    end = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    times = (
+        end - timedelta(hours=3),
+        end - timedelta(hours=2),
+        end - timedelta(hours=1),
+        end,
+    )
+    lines = [
+        "AC3 grace window and terminal sessions",
+        "offset_minutes,marked_this_run,quiet_status,cancelled_status,ledger_rows",
+    ]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        factory = _factory(Path(tmp) / "ac3b.db")
+        db = factory()
+        session = _seed_session(db, status=AcademySessionStatus.FINISHED, times=times)
+        cancelled = _seed_session(
+            db, status=AcademySessionStatus.CANCELLED, times=times, tag="cancelled"
+        )
+        for sid, ref in [(session.id, "member-quiet"), (cancelled.id, "member-cancelled")]:
+            db.add(
+                AcademyEnrollment(
+                    id="enrollment-" + ref,
+                    org_id=ORG,
+                    site_id=SITE,
+                    session_id=sid,
+                    member_ref=ref,
+                    status=AcademyEnrollmentStatus.ENROLLED,
+                    created_by="evidence",
+                )
+            )
+        db.commit()
+        db.close()
+
+        offsets = [60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 119, 120, 125]
+        for minutes in offsets:
+            result = run_tick(
+                factory,
+                lock=AlwaysAcquiredLock(),
+                now=end + timedelta(minutes=minutes),
+                batch_size=500,
+            )
+            db = factory()
+            quiet_status = [
+                row.status.value
+                for row in db.scalars(select(AcademyEnrollment)).all()
+                if row.member_ref == "member-quiet"
+            ][0]
+            cancelled_status = [
+                row.status.value
+                for row in db.scalars(select(AcademyEnrollment)).all()
+                if row.member_ref == "member-cancelled"
+            ][0]
+            ledger = len(
+                db.scalars(
+                    select(AcademySessionTransition).where(
+                        AcademySessionTransition.session_id == session.id
+                    )
+                ).all()
+            )
+            db.close()
+            lines.append(
+                "%d,%d,%s,%s,%d"
+                % (
+                    minutes,
+                    result.enrollments_marked_absent,
+                    quiet_status,
+                    cancelled_status,
+                    ledger,
+                )
+            )
+        _close_engines()
+    return lines
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, builder in [
         ("ac1-states.log", ac1),
         ("ac2-concurrency.log", ac2),
         ("ac3-absence.log", ac3),
+        ("ac3-grace-window.log", ac3_grace),
         ("batch-cap.log", batch),
     ]:
         lines = builder()

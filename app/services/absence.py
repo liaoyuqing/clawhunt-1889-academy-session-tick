@@ -30,6 +30,16 @@ def absence_cutoff(end_at: datetime, grace_hours: int = 2) -> datetime:
 def sessions_due_for_absence(
     db: Session, *, now: datetime, grace_hours: int = 2, limit: int | None = None
 ):
+    """Finished, non-deleted sessions whose grace window has fully elapsed.
+
+    Only `status = finished` qualifies: cancelled, scheduled, signup_open,
+    signup_closed and in_progress are all left alone, so a terminal session
+    that was cancelled before it ever ran never has its roster rewritten.
+    The comparison is `end_at <= now - grace`, i.e. the sweep cannot fire at
+    end_at + 1h59m, and the grace window is derived from the session's own
+    end_at rather than from the wall clock of the run.
+    """
+
     cutoff = now - timedelta(hours=grace_hours)
     stmt = (
         select(AcademySession.id, AcademySession.org_id, AcademySession.site_id)
@@ -72,7 +82,15 @@ def _missing_checkin_clause(session_id: str):
 def pending_absent_enrollments(
     db: Session, *, session_id: str, limit: int | None = None
 ):
-    """Enrolled rows with no active-module check-in, oldest first."""
+    """Enrolled, non-deleted rows with no active-module check-in, oldest first.
+
+    The predicate is `status = enrolled`; waitlisted, cancelled and already
+    absent rows are out of scope by construction.  Nothing here consults
+    academy_session_transition: that ledger only records session status edges
+    (UNIQUE(session_id, from_status, to_status)), so a tick that runs inside
+    the grace window writes nothing and therefore cannot block the tick that
+    arrives at end_at + 2h.
+    """
 
     stmt = (
         select(AcademyEnrollment.id, AcademyEnrollment.member_ref)

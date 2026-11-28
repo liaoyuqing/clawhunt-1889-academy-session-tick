@@ -26,7 +26,7 @@ app/
 alembic/versions/0001_academy_tables.py   建表迁移
 scripts/run_tick.py               手工跑一次 / 常驻循环
 scripts/evidence.py               重新生成 docs/checks 下的三份证据日志
-tests/                            40 个用例（freezegun 冻结时钟、并发、缺席窗口、分批、状态机、反向对照）
+tests/                            45 个用例（freezegun 冻结时钟、并发、缺席窗口与宽限期、终态、分批、状态机、反向对照）
 docs/checks/                      pytest.log 与四条 AC 的机器可读证据
 ```
 
@@ -61,15 +61,15 @@ pip install -r requirements-test.txt
 pytest tests -v
 ```
 
-预期输出（本机实测，40 个用例，约 4 秒）：
+预期输出（本机实测，45 个用例，约 7 秒）：
 
 ```
 tests/test_ac1_state_progression.py::test_freezegun_four_instants_walk_the_four_states PASSED
 ...
-============================= 40 passed in 4.30s ==============================
+============================= 45 passed in 6.71s ==============================
 ```
 
-完整原始输出见 `docs/checks/pytest.log`；从仓库默认分支重新下载的干净副本上另跑一遍的结果见 `docs/checks/pytest-clean.log`（40 passed）。
+完整原始输出见 `docs/checks/pytest.log`；从仓库默认分支重新下载的干净副本上另跑一遍的结果见 `docs/checks/pytest-clean.log`。
 
 ### 2.4 在真实 PostgreSQL + Redis 上跑
 
@@ -183,6 +183,18 @@ pytest tests/test_ac3_absence.py -v
 - `test_waitlisted_and_cancelled_enrollments_are_left_alone`：候补与已取消的报名不改。
 - 证据：`docs/checks/ac3-absence.log`（1h 全 enrolled → 2h 仅 member-quiet 变 absent）。
 
+**终态与宽限期的加固（`tests/test_ac3_terminal_and_grace.py`，5 个用例）**
+
+| 用例 | 断言 |
+| --- | --- |
+| `test_cancelled_session_is_never_swept` | 已取消（终态）的课期即便停了 3 小时，报名仍是 enrolled，一条不标 |
+| `test_soft_deleted_session_is_skipped` | 软删的课期不参与缺席扫描 |
+| `test_soft_deleted_enrollment_is_skipped` | 软删的报名不改，同课期正常报名照常变 absent |
+| `test_runs_inside_the_grace_window_do_not_block_the_later_sweep` | 从 end_at+1h 起连跑 12 轮（每 5 分钟，全部早于 2h），累计标记 0、台账 0 行；到 end_at+2h 的那一轮标 1 条 |
+| `test_absence_does_not_touch_session_status` | 缺席扫描只动报名，不产生任何课期迁移、不写台账 |
+
+缺席扫描的准入条件是 `status = finished` 且 `end_at <= now - 2h`（`app/services/absence.py:sessions_due_for_absence`），唯一台账 `academy_session_transition` 只记录**课期状态边**（`UNIQUE(session_id, from_status, to_status)`），缺席标记不写台账，因此宽限期内跑多少轮都不会挡住 2 小时后的那一轮。逐分钟的实测结果见 `docs/checks/ac3-grace-window.log`：60–119 分钟全是 0 条，120 分钟标 1 条，cancelled 课期全程 enrolled。
+
 ### 500 分批可验证
 
 ```bash
@@ -203,8 +215,8 @@ pytest tests/test_state_machine_rules.py -v
 
 | 项 | 实测值 | 来源 |
 | --- | --- | --- |
-| 测试文件数 | 6 | `ls tests/test_*.py` |
-| 用例数 | 40 | `docs/checks/pytest.log` 末行 `40 passed in 4.30s` |
+| 测试文件数 | 7 | `ls tests/test_*.py` |
+| 用例数 | 45 | `docs/checks/pytest.log` 末行 `45 passed in 6.71s` |
 | pytest 退出码 | 0 | 同上 |
 | AC1 四状态推进 | 4 条迁移，1 次/tick | `docs/checks/ac1-states.log` |
 | AC2 并发推进次数 | 1（另一次 lock=False） | `docs/checks/ac2-concurrency.log` |

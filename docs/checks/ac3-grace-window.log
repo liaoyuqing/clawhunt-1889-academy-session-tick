@@ -1,0 +1,17 @@
+AC3 grace window and terminal sessions
+offset_minutes,marked_this_run,quiet_status,cancelled_status,ledger_rows
+60,0,enrolled,enrolled,0
+65,0,enrolled,enrolled,0
+70,0,enrolled,enrolled,0
+75,0,enrolled,enrolled,0
+80,0,enrolled,enrolled,0
+85,0,enrolled,enrolled,0
+90,0,enrolled,enrolled,0
+95,0,enrolled,enrolled,0
+100,0,enrolled,enrolled,0
+105,0,enrolled,enrolled,0
+110,0,enrolled,enrolled,0
+115,0,enrolled,enrolled,0
+119,0,enrolled,enrolled,0
+120,1,absent,enrolled,0
+125,0,absent,enrolled,0
