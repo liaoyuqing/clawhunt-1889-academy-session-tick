@@ -69,7 +69,7 @@ tests/test_ac1_state_progression.py::test_freezegun_four_instants_walk_the_four_
 ============================= 40 passed in 4.30s ==============================
 ```
 
-完整原始输出见 `docs/checks/pytest.log`。
+完整原始输出见 `docs/checks/pytest.log`；从仓库默认分支重新下载的干净副本上另跑一遍的结果见 `docs/checks/pytest-clean.log`（40 passed）。
 
 ### 2.4 在真实 PostgreSQL + Redis 上跑
 
