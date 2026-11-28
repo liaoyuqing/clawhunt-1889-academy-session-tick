@@ -224,6 +224,13 @@ pytest tests/test_state_machine_rules.py -v
 | 500 分批 | 620 → 500 + 120 | `docs/checks/batch-cap.log` |
 | 迁移 | `alembic upgrade head` 建 7 张表 + alembic_version | `alembic/versions/0001_academy_tables.py` |
 
+## 5.1 两个容易误读的点（附实测）
+
+**① 「宽限期内跑过的 tick 会不会挡住 2 小时后的那一轮？」** 不会。缺席标记不写迁移台账；台账 `academy_session_transition` 只记录课期状态边，且有 `UNIQUE(session_id, from_status, to_status)`。缺席扫描的准入条件是 `status = finished` 且 `end_at <= now - 2h`，60–119 分钟之间的任何一轮既不满足条件也不会留下记录。`docs/checks/ac3-grace-window.log` 是逐分钟的实测：60 到 119 分钟每轮标记 0 条、静默课期的报名始终 enrolled、台账 0 行；到 120 分钟那一轮标记 1 条。对应的测试是 `tests/test_ac3_terminal_and_grace.py::test_runs_inside_the_grace_window_do_not_block_the_later_sweep`。
+
+**② 「已取消的课期会不会被改报名？」** 不会。扫描只选 `status = finished`，`cancelled` 是终态，直接不进候选集；同理 `deleted_at` 非空的课期与报名都被过滤掉。`docs/checks/ac3-grace-window.log` 的 `cancelled_status` 列在 60–125 分钟全程为 enrolled，对应测试 `test_cancelled_session_is_never_swept`、`test_soft_deleted_session_is_skipped`、`test_soft_deleted_enrollment_is_skipped`。
+
+
 ## 6. S3-MINI（会员小程序 v1）对接点
 
 小程序由另一个工单交付，本仓库先给桩，**对接点只有一个表**：
