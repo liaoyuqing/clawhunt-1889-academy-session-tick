@@ -1,4 +1,4 @@
-AC2 two instances, one session
+AC2 two instances, one session [schema: PostgreSQL 16]
 instance,lock,advanced,status
 B(blocked-by-lock),False,0,scheduled
 A(first),True,1,signup_open

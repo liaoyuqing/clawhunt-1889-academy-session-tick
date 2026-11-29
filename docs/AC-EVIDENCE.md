@@ -1,6 +1,6 @@
 # 三条验收标准的证据索引（订单 1889）
 
-本文件把每条验收标准映射到「测什么 / 用什么命令复跑 / 实测值来自哪个文件」，正文与 README 引用同一批文件，不做二次转述。
+本文件把每条验收标准映射到「测什么 / 用什么命令复跑 / 实测值来自哪个文件」，正文与 README 引用同一批文件，不做二次转述。所有测试用的表结构由真实 Alembic 迁移建出（`scripts/testdb.py`），不是 `create_all`。
 
 | AC | 用例（测试文件::名称） | 断言要点 | 证据文件 | 实测值 |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | 1 附 | `test_scheduled_session_does_not_open_while_course_is_draft` | 课程 draft 时不开报名 | 同上 | signup_open=0，状态仍 scheduled |
 | 1 附 | `test_signup_closes_when_seats_and_waitlist_are_both_full` | 名额与候补都满即关报名 | 同上 | 原因码 `capacity_and_waitlist_full` |
 | 1 附 | `test_only_one_edge_per_tick_even_when_much_time_has_passed` | 一次 tick 只推进一个状态 | 同上 | 11:30 时仍是 signup_open |
-| 2 | `test_ac2_concurrent_tick.py::test_redis_lock_lets_exactly_one_instance_in` | A 持锁在跑时 B 的 tick 不推进 | `docs/checks/ac2-concurrency.log` | B lock=False advanced=0 |
+| 2 | `test_ac2_concurrent_tick.py::test_redis_lock_lets_exactly_one_instance_in` | A 持锁在跑时 B 的 tick 不推进（真实 Redis / fakeredis 真跑 SET NX） | `docs/checks/ac2-concurrency.log` | B lock=False advanced=0 |
 | 2 | `test_two_true_concurrent_threads_advance_only_once` | 两个真实线程同时进入，锁都拿到，仍只推进一次 | 同上 | 推进数之和=1，row_version=1，台账 1 行 |
 | 2 | `test_stale_reader_cannot_apply_a_second_advance` | 旧快照重放不生效 | 同上 | 第二次 advanced=0 |
 | 2 附 | `test_cancelled_session_is_never_advanced_even_concurrently` | 终态并发也不动 | 同上 | 状态 cancelled，台账 0 行 |
@@ -27,23 +27,37 @@
 | 分批 | `test_batching_and_logging.py::test_one_run_never_processes_more_than_500_sessions` | 单次最多 500，剩余下次继续 | `docs/checks/batch-cap.log` | 620 → 500 + 120 |
 | 分批 附 | `test_batch_size_cannot_exceed_500` | 501 抛 ValueError | 同上 | 通过 |
 | 日志 | `test_each_run_logs_per_status_counts` / `test_busy_lock_logs_and_does_nothing` | 每次输出各状态计数与原因分布；拿不到锁也留痕 | `docs/checks/pytest.log` | 断言通过 |
-| 非法迁移 | `test_state_machine_rules.py` 全文件（16 个用例） | 6 条非法边被拒、4 条合法边通过、终态对全部目标状态不可迁移 | 同上 | 16 passed |
+| 迁移 | `test_migrations.py`（3 个用例） | `upgrade head` 建 7 张业务表 + alembic_version；台账唯一约束被数据库强制；`downgrade -1` 后业务表全清 | `docs/checks/pg16-migrations.log` | PG16.16 上 up/约束/down 全部成立 |
+| 非法迁移 | `test_state_machine_rules.py` 全文件（16 个用例） | 6 条非法边被拒、4 条合法边通过、终态对全部目标状态不可迁移 | `docs/checks/pytest.log` | 16 passed |
 
 ## 复跑
 
+在真实 PostgreSQL 16 + 真实 Redis 上跑整套用例（本次交付的实测环境）：
+
 ```bash
 pip install -r requirements-test.txt
-pytest tests -v                       # 49 passed
-python scripts/evidence.py            # 重新生成 docs/checks 下四份日志
+export ACADEMY_TEST_DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:5432/<db>'
+export ACADEMY_TEST_REDIS_URL='redis://:<password>@<host>:6379/5'
+pytest tests -v                       # 52 passed（见 docs/checks/pytest-postgres.log）
+python scripts/evidence.py            # 重新生成 docs/checks 下各 AC 日志（schema 标注 PostgreSQL 16）
+python scripts/evidence_pg.py         # 生成 docs/checks/pg16-migrations.log
+```
+
+无服务的离线回归（SQLite + fakeredis，同样用真实迁移建表）：
+
+```bash
+unset ACADEMY_TEST_DATABASE_URL ACADEMY_TEST_REDIS_URL
+pytest tests -v                       # 52 passed（见 docs/checks/pytest.log）
 ```
 
 ## 实测数字
 
 | 项 | 值 |
 | --- | --- |
-| 测试文件 | 8 |
-| 用例 | 49 |
-| 结果 | `49 passed in 7.50s`（退出码 0） |
-| 干净副本复跑 | `docs/checks/pytest-clean.log`（全量套件改动前），改动后本地全量见 `docs/checks/pytest.log` |
+| 测试文件 | 9 |
+| 用例 | 52 |
+| 离线结果 | `52 passed in 13.41s`（退出码 0，`docs/checks/pytest.log`） |
+| PostgreSQL 16 + 真实 Redis | `52 passed in 510.55s`（退出码 0，`docs/checks/pytest-postgres.log`） |
+| 迁移 | `docs/checks/pg16-migrations.log` |
 
 全部为虚构数据；仓库内无客户名称、无密钥、无境外第三方 SDK。

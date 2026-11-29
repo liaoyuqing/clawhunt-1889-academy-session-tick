@@ -2,32 +2,33 @@
 
     python scripts/evidence.py
 
-It runs the same public entry point the tests use (run_tick) against a private
-temporary SQLite database and writes three logs:
-
-    docs/checks/ac1-states.log      four frozen instants -> four statuses
-    docs/checks/ac2-concurrency.log two instances -> one advance
-    docs/checks/ac3-absence.log     1 hour vs 2 hours after end_at
-
-Nothing here touches a network, a Redis server or the production database.
+The schema for every scenario is built by the real migration chain (alembic
+upgrade head), not by Base.metadata.create_all, so the evidence exercises the
+same constraints production runs.  With ACADEMY_TEST_DATABASE_URL pointing at a
+PostgreSQL 16 server the scenarios run on PostgreSQL (each scenario gets a
+throwaway database); with the variable unset they run on a temporary SQLite
+database.  The backend actually used is printed in every log header so the
+result is never ambiguous.
 """
 
 from __future__ import annotations
 
 import sys
-import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for candidate in (str(ROOT), str(ROOT / "scripts")):
+    if candidate not in sys.path:
+        sys.path.insert(0, candidate)
 
-from app.db import Base  # noqa: E402
 from app.models.academy import (  # noqa: E402
+    AcademyCheckin,
+    AcademyCheckinModule,
     AcademyCourse,
     AcademyEnrollment,
     AcademyEnrollmentStatus,
@@ -36,38 +37,20 @@ from app.models.academy import (  # noqa: E402
     AcademySessionTransition,
     CourseStatus,
 )
+from app.services.absence import mark_absent_for_session, pending_absent_enrollments  # noqa: E402
 from app.services.locking import AlwaysAcquiredLock, InProcessLock  # noqa: E402
 from app.tasks.academy_session_tick import run_tick  # noqa: E402
+from testdb import backend_name, temp_database  # noqa: E402
 
 ORG = "00000000-0000-4000-8000-0000000000a1"
 SITE = "00000000-0000-4000-8000-0000000000a2"
 OUT = ROOT / "docs" / "checks"
 
 
-_ENGINES: list = []
-
-
-def _factory(tmp: Path):
-    engine = create_engine(
-        "sqlite+pysqlite:///" + tmp.as_posix(),
-        connect_args={"check_same_thread": False, "timeout": 30},
-    )
-
-    @event.listens_for(engine, "connect")
-    def _pragma(dbapi_connection, _record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA busy_timeout=30000")
-        cursor.close()
-
-    Base.metadata.create_all(engine)
-    _ENGINES.append(engine)
-    return sessionmaker(bind=engine, expire_on_commit=False)
-
-
-def _close_engines() -> None:
-    while _ENGINES:
-        _ENGINES.pop().dispose()
+@contextmanager
+def _factory(tag: str):
+    with temp_database(tag) as (_url, engine):
+        yield sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def _seed_session(db, *, status=AcademySessionStatus.SCHEDULED, times, tag=""):
@@ -108,9 +91,11 @@ def ac1() -> list[str]:
         signup_open + timedelta(hours=2),
         signup_open + timedelta(hours=3),
     )
-    lines = ["AC1 four frozen instants (fictional session, UTC)", "instant,status,advanced"]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        factory = _factory(Path(tmp) / "ac1.db")
+    lines = [
+        "AC1 four frozen instants (fictional session, UTC) [schema: " + backend_name() + "]",
+        "instant,status,advanced",
+    ]
+    with _factory("ev-ac1") as factory:
         db = factory()
         session = _seed_session(db, times=times)
         db.close()
@@ -132,8 +117,15 @@ def ac1() -> list[str]:
                 "%s,%s,%d"
                 % (instant.isoformat(), status, sum(result.transitions.values()))
             )
-        _close_engines()
     return lines
+
+
+def _status(factory, session_id: str) -> str:
+    db = factory()
+    try:
+        return db.get(AcademySession, session_id).status.value
+    finally:
+        db.close()
 
 
 def ac2() -> list[str]:
@@ -144,9 +136,11 @@ def ac2() -> list[str]:
         instant + timedelta(hours=2),
         instant + timedelta(hours=3),
     )
-    lines = ["AC2 two instances, one session", "instance,lock,advanced,status"]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        factory = _factory(Path(tmp) / "ac2.db")
+    lines = [
+        "AC2 two instances, one session [schema: " + backend_name() + "]",
+        "instance,lock,advanced,status",
+    ]
+    with _factory("ev-ac2") as factory:
         db = factory()
         session = _seed_session(db, times=times)
         db.close()
@@ -164,12 +158,8 @@ def ac2() -> list[str]:
         )
         guard.release()
 
-        first = run_tick(
-            factory, lock=InProcessLock("evidence:ac2", 240), now=instant
-        )
-        second = run_tick(
-            factory, lock=InProcessLock("evidence:ac2", 240), now=instant
-        )
+        first = run_tick(factory, lock=InProcessLock("evidence:ac2", 240), now=instant)
+        second = run_tick(factory, lock=InProcessLock("evidence:ac2", 240), now=instant)
         lines.append(
             "A(first),%s,%d,%s"
             % (
@@ -194,16 +184,7 @@ def ac2() -> list[str]:
         ).all()
         db.close()
         lines.append("ledger_rows,%d" % len(ledger))
-        _close_engines()
     return lines
-
-
-def _status(factory, session_id: str) -> str:
-    db = factory()
-    try:
-        return db.get(AcademySession, session_id).status.value
-    finally:
-        db.close()
 
 
 def ac3() -> list[str]:
@@ -214,16 +195,14 @@ def ac3() -> list[str]:
         end - timedelta(hours=1),
         end,
     )
-    lines = ["AC3 absence window", "instant_offset,member,status"]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        factory = _factory(Path(tmp) / "ac3.db")
+    lines = [
+        "AC3 absence window [schema: " + backend_name() + "]",
+        "instant_offset,member,status",
+    ]
+    with _factory("ev-ac3") as factory:
         db = factory()
-        session = _seed_session(
-            db, status=AcademySessionStatus.FINISHED, times=times
-        )
-        module = __import__(
-            "app.models.academy", fromlist=["AcademyCheckinModule"]
-        ).AcademyCheckinModule(
+        session = _seed_session(db, status=AcademySessionStatus.FINISHED, times=times)
+        module = AcademyCheckinModule(
             id="module-evidence",
             org_id=ORG,
             site_id=SITE,
@@ -255,20 +234,19 @@ def ac3() -> list[str]:
         )
         db.add_all([quiet, present])
         db.flush()
-        checkin = __import__(
-            "app.models.academy", fromlist=["AcademyCheckin"]
-        ).AcademyCheckin(
-            id="checkin-present",
-            org_id=ORG,
-            site_id=SITE,
-            session_id=session.id,
-            enrollment_id=present.id,
-            module_id=module.id,
-            checked_in_at=end - timedelta(minutes=10),
-            method="qr",
-            created_by="evidence",
+        db.add(
+            AcademyCheckin(
+                id="checkin-present",
+                org_id=ORG,
+                site_id=SITE,
+                session_id=session.id,
+                enrollment_id=present.id,
+                module_id=module.id,
+                checked_in_at=end - timedelta(minutes=10),
+                method="qr",
+                created_by="evidence",
+            )
         )
-        db.add(checkin)
         db.commit()
         db.close()
 
@@ -285,72 +263,14 @@ def ac3() -> list[str]:
             ).all()
             db.close()
             for row in rows:
-                lines.append(
-                    "%dh,%s,%s" % (offset, row.member_ref, row.status.value)
-                )
+                lines.append("%dh,%s,%s" % (offset, row.member_ref, row.status.value))
             lines.append(
                 "%dh,marked_absent_total,%d" % (offset, result.enrollments_marked_absent)
             )
-        _close_engines()
-    return lines
-
-
-def batch() -> list[str]:
-    instant = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
-    times = (
-        instant - timedelta(minutes=30),
-        instant + timedelta(hours=1),
-        instant + timedelta(hours=2),
-        instant + timedelta(hours=3),
-    )
-    lines = ["BATCH cap of 500 sessions per run (620 seeded)", "run,scanned,advanced"]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        factory = _factory(Path(tmp) / "batch.db")
-        db = factory()
-        course = AcademyCourse(
-            id="course-batch",
-            org_id=ORG,
-            site_id=SITE,
-            title="Fictional batch course",
-            status=CourseStatus.PUBLISHED,
-            created_by="evidence",
-        )
-        db.add(course)
-        db.flush()
-        for index in range(620):
-            db.add(
-                AcademySession(
-                    id="batch-%04d" % index,
-                    org_id=ORG,
-                    site_id=SITE,
-                    course_id=course.id,
-                    title="Fictional batch session %04d" % index,
-                    status=AcademySessionStatus.SCHEDULED,
-                    signup_open_at=times[0],
-                    signup_close_at=times[1],
-                    start_at=times[2],
-                    end_at=times[3],
-                    created_by="evidence",
-                )
-            )
-        db.commit()
-        db.close()
-
-        for run in (1, 2):
-            result = run_tick(
-                factory, lock=AlwaysAcquiredLock(), now=instant, batch_size=500
-            )
-            lines.append(
-                "%d,%d,%d"
-                % (run, result.scanned_sessions, sum(result.transitions.values()))
-            )
-        _close_engines()
     return lines
 
 
 def ac3_grace() -> list[str]:
-    """Inside the window nothing moves; a cancelled session is never swept."""
-
     end = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
     times = (
         end - timedelta(hours=3),
@@ -359,17 +279,19 @@ def ac3_grace() -> list[str]:
         end,
     )
     lines = [
-        "AC3 grace window and terminal sessions",
+        "AC3 grace window and terminal sessions [schema: " + backend_name() + "]",
         "offset_minutes,marked_this_run,quiet_status,cancelled_status,ledger_rows",
     ]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        factory = _factory(Path(tmp) / "ac3b.db")
+    with _factory("ev-ac3b") as factory:
         db = factory()
         session = _seed_session(db, status=AcademySessionStatus.FINISHED, times=times)
         cancelled = _seed_session(
             db, status=AcademySessionStatus.CANCELLED, times=times, tag="cancelled"
         )
-        for sid, ref in [(session.id, "member-quiet"), (cancelled.id, "member-cancelled")]:
+        for sid, ref in [
+            (session.id, "member-quiet"),
+            (cancelled.id, "member-cancelled"),
+        ]:
             db.add(
                 AcademyEnrollment(
                     id="enrollment-" + ref,
@@ -421,7 +343,6 @@ def ac3_grace() -> list[str]:
                     ledger,
                 )
             )
-        _close_engines()
     return lines
 
 
@@ -439,8 +360,6 @@ def _final_statuses(factory):
 
 
 def ac3_atomic() -> list[str]:
-    """The absent flip is a compare-and-set, not a blind write."""
-
     end = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
     times = (
         end - timedelta(hours=3),
@@ -449,11 +368,12 @@ def ac3_atomic() -> list[str]:
         end,
     )
     lines = [
-        "AC3 absent flip is a compare-and-set (fictional roster)",
+        "AC3 absent flip is a compare-and-set (fictional roster) [schema: "
+        + backend_name()
+        + "]",
         "step,claimed_flips,member_a,member_b",
     ]
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        factory = _factory(Path(tmp) / "ac3c.db")
+    with _factory("ev-ac3c") as factory:
         db = factory()
         session = _seed_session(db, status=AcademySessionStatus.FINISHED, times=times)
         for ref in ("member-a", "member-b"):
@@ -471,8 +391,6 @@ def ac3_atomic() -> list[str]:
         db.commit()
         db.close()
 
-        from app.services.absence import mark_absent_for_session, pending_absent_enrollments
-
         runner = factory()
         stale = pending_absent_enrollments(runner, session_id=session.id)
         runner.close()
@@ -485,12 +403,11 @@ def ac3_atomic() -> list[str]:
         winner.close()
         lines.append("first_sweeper,%d,%s,%s" % (len(first), *_final_statuses(factory)))
 
-        # Replay the earlier snapshot: every UPDATE is gated on status=enrolled.
+        from sqlalchemy import update as _update
+
         loser = factory()
         claimed = 0
         for row in stale:
-            from sqlalchemy import update as _update
-
             result = loser.execute(
                 _update(AcademyEnrollment)
                 .where(
@@ -505,18 +422,68 @@ def ac3_atomic() -> list[str]:
             claimed += result.rowcount
         loser.rollback()
         loser.close()
-        lines.append("second_sweeper_replay,%d,%s,%s" % (claimed, *_final_statuses(factory)))
+        lines.append(
+            "second_sweeper_replay,%d,%s,%s" % (claimed, *_final_statuses(factory))
+        )
 
-        check = factory()
-        statuses = [
-            row.status.value
-            for row in check.scalars(select(AcademyEnrollment).order_by(
-                AcademyEnrollment.member_ref
-            )).all()
-        ]
-        check.close()
-        lines.append("final_state,0,%s,%s" % (statuses[0], statuses[1]))
-        _close_engines()
+        final = _final_statuses(factory)
+        lines.append("final_state,0,%s,%s" % (final[0], final[1]))
+    return lines
+
+
+def batch() -> list[str]:
+    instant = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    times = (
+        instant - timedelta(minutes=30),
+        instant + timedelta(hours=1),
+        instant + timedelta(hours=2),
+        instant + timedelta(hours=3),
+    )
+    lines = [
+        "BATCH cap of 500 sessions per run (620 seeded) [schema: "
+        + backend_name()
+        + "]",
+        "run,scanned,advanced",
+    ]
+    with _factory("ev-batch") as factory:
+        db = factory()
+        course = AcademyCourse(
+            id="course-batch",
+            org_id=ORG,
+            site_id=SITE,
+            title="Fictional batch course",
+            status=CourseStatus.PUBLISHED,
+            created_by="evidence",
+        )
+        db.add(course)
+        db.flush()
+        for index in range(620):
+            db.add(
+                AcademySession(
+                    id="batch-%04d" % index,
+                    org_id=ORG,
+                    site_id=SITE,
+                    course_id=course.id,
+                    title="Fictional batch session %04d" % index,
+                    status=AcademySessionStatus.SCHEDULED,
+                    signup_open_at=times[0],
+                    signup_close_at=times[1],
+                    start_at=times[2],
+                    end_at=times[3],
+                    created_by="evidence",
+                )
+            )
+        db.commit()
+        db.close()
+
+        for run in (1, 2):
+            result = run_tick(
+                factory, lock=AlwaysAcquiredLock(), now=instant, batch_size=500
+            )
+            lines.append(
+                "%d,%d,%d"
+                % (run, result.scanned_sessions, sum(result.transitions.values()))
+            )
     return lines
 
 
