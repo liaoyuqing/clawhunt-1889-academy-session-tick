@@ -56,8 +56,8 @@ pytest tests -v                       # 52 passed（见 docs/checks/pytest.log�
 | --- | --- |
 | 测试文件 | 9 |
 | 用例 | 52 |
-| 离线结果 | `52 passed in 39.97s`（退出码 0，`docs/checks/pytest.log`） |
-| PostgreSQL 16 + 真实 Redis | `52 passed in 391.81s`（退出码 0，`docs/checks/pytest-postgres.log`） |
+| 离线结果 | `52 passed in 13.41s`（退出码 0，`docs/checks/pytest.log`） |
+| PostgreSQL 16 + 真实 Redis | `52 passed in 510.55s`（退出码 0，`docs/checks/pytest-postgres.log`） |
 | 迁移 | `docs/checks/pg16-migrations.log` |
 
 全部为虚构数据；仓库内无客户名称、无密钥、无境外第三方 SDK。

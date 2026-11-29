@@ -63,7 +63,7 @@ export ACADEMY_TEST_REDIS_URL='redis://:<password>@<host>:6379/5'
 pytest tests -v
 ```
 
-本次交付即在此环境下实测：`52 passed`（约 6.5 分钟，逐表 truncate 复用迁移好的 schema），原始输出见 `docs/checks/pytest-postgres.log`；迁移与约束实测见 `docs/checks/pg16-migrations.log`（`PostgreSQL 16.16`、`upgrade head` 建 7 张业务表 + `alembic_version`、台账唯一约束被数据库拒绝重复插入、`downgrade -1` 后业务表全部消失）。
+本次交付即在此环境下实测：`52 passed`（8 分 30 秒；每个用例都新建一个临时库并跑一遍 `alembic upgrade head`，所以迁移链在 52 个用例里各执行一次），原始输出见 `docs/checks/pytest-postgres.log`；迁移与约束实测见 `docs/checks/pg16-migrations.log`（`PostgreSQL 16.16`、`upgrade head` 建 7 张业务表 + `alembic_version`、台账唯一约束被数据库拒绝重复插入、`downgrade -1` 后业务表全部消失）。
 
 **B. 无服务离线回归（SQLite + fakeredis）**
 
@@ -72,7 +72,7 @@ pytest tests -v
 
 ```bash
 pip install -r requirements-test.txt
-pytest tests -v          # 52 passed in 39.97s
+pytest tests -v          # 52 passed in 13.41s
 ```
 
 原始输出见 `docs/checks/pytest.log`。
@@ -236,8 +236,8 @@ pytest tests/test_state_machine_rules.py -v
 | --- | --- | --- |
 | 测试文件数 | 9 | `ls tests/test_*.py` |
 | 用例数 | 52 | `docs/checks/pytest.log` / `docs/checks/pytest-postgres.log` 末行 |
-| 离线（SQLite+fakeredis） | `52 passed in 39.97s` | `docs/checks/pytest.log` |
-| PostgreSQL 16 + 真实 Redis | `52 passed in 391.81s` | `docs/checks/pytest-postgres.log` |
+| 离线（SQLite+fakeredis） | `52 passed in 13.41s` | `docs/checks/pytest.log` |
+| PostgreSQL 16 + 真实 Redis | `52 passed in 510.55s` | `docs/checks/pytest-postgres.log` |
 | 迁移（PG16） | `upgrade head` 建 7 表 + alembic_version；`downgrade -1` 全清 | `docs/checks/pg16-migrations.log` |
 | AC1 四状态推进 | 4 条迁移，1 次/tick | `docs/checks/ac1-states.log` |
 | AC2 并发推进次数 | 1（另一次 lock=False） | `docs/checks/ac2-concurrency.log` |

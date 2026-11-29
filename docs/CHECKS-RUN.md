@@ -18,7 +18,7 @@ pytest tests -v           # 52 passed（docs/checks/pytest-postgres.log）
 
 # B. 无服务离线（SQLite + fakeredis）
 unset ACADEMY_TEST_DATABASE_URL ACADEMY_TEST_REDIS_URL
-pytest tests -v           # 52 passed in 39.97s（docs/checks/pytest.log）
+pytest tests -v           # 52 passed in 13.41s（docs/checks/pytest.log）
 ```
 
 生产连接串只从环境变量读取：`ACADEMY_DATABASE_URL`、`ACADEMY_REDIS_URL`；本地单进程可用 `--lock memory` 绕过 Redis。
@@ -69,8 +69,8 @@ pytest tests -v           # 52 passed in 39.97s（docs/checks/pytest.log）
 | --- | --- |
 | 测试文件 | 9 个 |
 | 用例 | 52 个 |
-| 离线结果 | 52 passed in 39.97s（`docs/checks/pytest.log`） |
-| PostgreSQL 16 + 真实 Redis | 52 passed in 391.81s（`docs/checks/pytest-postgres.log`） |
+| 离线结果 | 52 passed in 13.41s（`docs/checks/pytest.log`） |
+| PostgreSQL 16 + 真实 Redis | 52 passed in 510.55s（`docs/checks/pytest-postgres.log`） |
 | AC1 迁移行数 | 4 行，顺序 scheduled → signup_open → signup_closed → in_progress → finished |
 | AC2 并发推进 | 1 次；被锁实例 0 次 |
 | AC3 缺席 | 1h 0 条；2h 1 条 |

@@ -20,4 +20,4 @@ tests\test_migrations.py ...                                             [ 61%]
 tests\test_reverse_control.py ....                                       [ 69%]
 tests\test_state_machine_rules.py ................                       [100%]
 
-============================= 52 passed in 39.97s =============================
+============================= 52 passed in 13.41s =============================
