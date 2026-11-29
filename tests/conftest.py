@@ -1,4 +1,13 @@
-"""Test harness: SQLite in memory, fakeredis lock, fictional fixtures only."""
+"""Test harness: schema from the real migration chain, fictional fixtures only.
+
+The schema each test runs against is created by "alembic upgrade head", not by
+Base.metadata.create_all, so the migration that production runs is the one the
+tests exercise.  Point ACADEMY_TEST_DATABASE_URL at a PostgreSQL 16 server to
+run the whole suite on PostgreSQL (each test gets a throwaway database built by
+the migration); with the variable unset the same code runs on a temporary
+file-backed SQLite database so the suite still works offline.  Redis is either
+a real server (ACADEMY_TEST_REDIS_URL) or fakeredis; see locking.py.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +17,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for candidate in (str(ROOT), str(ROOT / "scripts")):
+    if candidate not in sys.path:
+        sys.path.insert(0, candidate)
 
 os.environ.setdefault("ACADEMY_TIMEZONE", "UTC")
 
-from app.db import Base  # noqa: E402
 from app.models.academy import (  # noqa: E402
     AcademyCheckin,
     AcademyCheckinModule,
@@ -28,45 +36,38 @@ from app.models.academy import (  # noqa: E402
     AcademySessionStatus,
     CourseStatus,
 )
-from app.services.locking import InProcessLock  # noqa: E402
+from app.services.locking import InProcessLock, RedisLock  # noqa: E402
+from testdb import reset_pg_shared, temp_database  # noqa: E402
 
 ORG_ID = "00000000-0000-4000-8000-000000000001"
 SITE_ID = "00000000-0000-4000-8000-000000000002"
 
 
+def _real_redis_client():
+    url = os.getenv("ACADEMY_TEST_REDIS_URL")
+    if not url:
+        return None
+    import redis
+
+    client = redis.Redis.from_url(url, decode_responses=True)
+    client.ping()
+    return client
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _drop_shared_pg_database():
+    """Drop the shared PostgreSQL test database (if any) at session end."""
+
+    yield
+    reset_pg_shared()
+
+
 @pytest.fixture()
-def engine(tmp_path):
-    """One file-backed SQLite database per test.
+def engine():
+    """A throwaway database whose schema is built by the real migrations."""
 
-    A file (rather than sqlite:///:memory:) is used because the concurrency
-    test runs two real threads: an in-memory database gives each connection its
-    own private schema, so the second thread would see no tables at all.  WAL
-    plus a 30 second busy timeout reproduces the write serialisation that
-    PostgreSQL gives us in production.
-    """
-
-    from sqlalchemy import event
-
-    path = tmp_path / "academy_test.db"
-    url = "sqlite+pysqlite:///" + path.as_posix()
-    engine = create_engine(
-        url,
-        future=True,
-        connect_args={"check_same_thread": False, "timeout": 30},
-    )
-
-    @event.listens_for(engine, "connect")
-    def _set_sqlite_pragma(dbapi_connection, _record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA busy_timeout=30000")
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    Base.metadata.create_all(engine)
-    yield engine
-    Base.metadata.drop_all(engine)
-    engine.dispose()
+    with temp_database("suite") as (_url, engine):
+        yield engine
 
 
 @pytest.fixture()
@@ -82,17 +83,32 @@ def db(session_factory):
 
 
 @pytest.fixture()
-def fakeredis_client():
+def redis_client():
+    """Real Redis when ACADEMY_TEST_REDIS_URL is set, else fakeredis."""
+
+    client = _real_redis_client()
+    if client is not None:
+        try:
+            yield client
+        finally:
+            client.flushdb()
+            client.close()
+        return
     import fakeredis
 
-    return fakeredis.FakeRedis(decode_responses=True)
+    yield fakeredis.FakeRedis(decode_responses=True)
 
 
 @pytest.fixture()
-def redis_lock(fakeredis_client):
-    from app.services.locking import RedisLock
+def fakeredis_client(redis_client):
+    """Backwards-compatible alias: Redis (real or fake) used by the lock tests."""
 
-    return RedisLock(fakeredis_client, "academy:session_tick:lock", 240)
+    return redis_client
+
+
+@pytest.fixture()
+def redis_lock(redis_client):
+    return RedisLock(redis_client, "academy:session_tick:lock", 240)
 
 
 @pytest.fixture()

@@ -1,4 +1,4 @@
-AC3 absent flip is a compare-and-set (fictional roster)
+AC3 absent flip is a compare-and-set (fictional roster) [schema: PostgreSQL 16]
 step,claimed_flips,member_a,member_b
 first_sweeper,2,absent,absent
 second_sweeper_replay,0,absent,absent

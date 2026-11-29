@@ -1,4 +1,4 @@
-AC3 absence window
+AC3 absence window [schema: PostgreSQL 16]
 instant_offset,member,status
 1h,member-present,enrolled
 1h,member-quiet,enrolled

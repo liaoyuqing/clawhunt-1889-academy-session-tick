@@ -1,4 +1,4 @@
-AC1 four frozen instants (fictional session, UTC)
+AC1 four frozen instants (fictional session, UTC) [schema: PostgreSQL 16]
 instant,status,advanced
 2026-06-01T08:59:00+00:00,scheduled,0
 2026-06-01T09:00:00+00:00,signup_open,1

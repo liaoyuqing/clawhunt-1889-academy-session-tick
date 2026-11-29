@@ -1,4 +1,4 @@
-AC3 grace window and terminal sessions
+AC3 grace window and terminal sessions [schema: PostgreSQL 16]
 offset_minutes,marked_this_run,quiet_status,cancelled_status,ledger_rows
 60,0,enrolled,enrolled,0
 65,0,enrolled,enrolled,0

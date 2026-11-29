@@ -1,0 +1,18 @@
+PostgreSQL backend: PostgreSQL 16.16
+
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_academy, academy course/session/enrollment/checkin/outbox tables.
+
+tables after upgrade head: academy_checkin, academy_checkin_module, academy_course, academy_enrollment, academy_notification_outbox, academy_session, academy_session_transition, alembic_version
+alembic_version: 0001_academy
+
+ledger UNIQUE(session_id, from_status, to_status) enforced: YES (duplicate insert rejected)
+
+$ python -m alembic downgrade -1
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0001_academy -> , academy course/session/enrollment/checkin/outbox tables.
+
+tables after downgrade -1: alembic_version
